@@ -1,0 +1,16 @@
+{
+  "name": "quadro-vivo",
+  "version": "0.1.0",
+  "description": "Comedia de assalto em uma galeria de quadros",
+  "author": "Quadro Vivo",
+  "main": "main.js",
+  "scripts": { "start": "electron .", "dist": "electron-builder --win portable --publish never" },
+  "devDependencies": { "electron": "45.8.2", "electron-builder": "26.18.0" },
+  "build": {
+    "appId": "com.quadrovivo.jogo",
+    "productName": "Quadro Vivo",
+    "files": ["index.html", "main.js"],
+    "win": { "target": "portable" },
+    "portable": { "artifactName": "QuadroVivo.exe" }
+  }
+}

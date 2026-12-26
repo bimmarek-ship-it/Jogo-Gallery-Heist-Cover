@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Quadro Vivo</title>
+<style>body{margin:0;background:#14121a;color:#eee;font:15px system-ui,sans-serif;text-align:center}canvas{width:min(100vw,960px,150vh);display:block;margin:auto}p{margin:8px}</style></head><body>
+<canvas id="c" width="960" height="640"></canvas>
+<p>WASD/setas: andar · Shift: correr · E: ação (intruso: falsificar e recortar obra ★, pegar chave, abrir cela · segurança: prender) · mouse: pintar · Espaço: empurrar guarda · F: pum · R: menu</p>
+<script>
+const T=40,W=24,H=15,cv=document.getElementById('c'),g=cv.getContext('2d');
+const map=[...Array(H)].map((_,y)=>[...Array(W)].map((_,x)=>x==0||x==W-1||y==0||y==H-1?1:0));
+for(const y of[4,10])for(let x=1;x<W-1;x++)if(![2,3,11,12,20,21].includes(x))map[y][x]=1;
+for(let y=5;y<10;y++){map[y][18]=1;if(y!=7)map[y][21]=1}
+map[7][18]=0;map[7][21]=2; // porta da sala e grade da cela
+const benches=[[6,2],[7,2],[15,2],[16,2],[6,7],[7,7],[13,7],[14,7],[6,12],[7,12],[15,12],[16,12]];
+const inRoom=(x,y)=>x>18&&y>4&&y<10;
+const free=(x,y)=>map[y]&&map[y][x]===0;
+const spots=[];for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++)if(free(x,y)&&!inRoom(x,y)&&(map[y-1][x]==1||map[y+1][x]==1)&&x%2==0)spots.push([x,y]);
+const rnd=a=>a[Math.random()*a.length|0],cell=e=>[e.x/T|0,e.y/T|0],dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+function path(a,b){const k=(x,y)=>y*W+x,prev=new Map([[k(...a),null]]),q=[a];
+ while(q.length){const[x,y]=q.shift();if(x==b[0]&&y==b[1])break;
+  for(const[dx,dy]of[[1,0],[-1,0],[0,1],[0,-1]]){const n=[x+dx,y+dy];if(free(...n)&&!prev.has(k(...n))&&(!inRoom(...n)||inRoom(...b))){prev.set(k(...n),[x,y]);q.push(n)}}}
+ const out=[];let c=b;if(!prev.has(k(...b)))return out;while(prev.get(k(...c))){out.unshift(c);c=prev.get(k(...c))}return out}
+function person(type,pos){const p=pos||rnd(spots);return{type,x:p[0]*T+20,y:p[1]*T+20,path:[],wait:Math.random()*3,sus:0,still:0,moving:0,run:0,jail:false,carried:null,color:type=='guard'?'#2f6bff':`hsl(${Math.random()*360},45%,62%)`}}
+function follow(e,speed,dt){const t=e.path[0];if(!t)return false;const tx=t[0]*T+20,ty=t[1]*T+20,d=Math.hypot(tx-e.x,ty-e.y),s=speed*dt;
+ if(d<=s){e.x=tx;e.y=ty;e.path.shift()}else{e.x+=(tx-e.x)/d*s;e.y+=(ty-e.y)/d*s}return true}
+const go=(e,t)=>e.path=path(cell(e),t);
+let state='menu',role,all,intr,guards,me,keys,time,msg='',msgT=0,keyT;
+const say=m=>{msg=m;msgT=3};
+const cfg={time:240,sim:70,guards:2,works:6},opts={time:[180,240,360],sim:[50,70,85],guards:[1,2,3],works:[4,5,6]};
+const cycle=k=>cfg[k]=opts[k][(opts[k].indexOf(cfg[k])+1)%3];
+let tiles;const around=i=>[i%3>0?i-1:-1,i%3<2?i+1:-1,i-3,i<6?i+3:-1].filter(n=>n>=0);
+function shuffle(){tiles=[1,2,3,4,5,6,7,8,0];let last=-1;for(let n=0;n<14||tiles[8]==0;n++){const z=tiles.indexOf(0),m=rnd(around(z).filter(i=>i!=last));[tiles[z],tiles[m]]=[tiles[m],0];last=z}}
+function slide(i){const z=tiles.indexOf(0);if(!around(z).includes(i))return;[tiles[z],tiles[i]]=[tiles[i],0];
+ if(tiles.every((v,i)=>v==(i+1)%9)){me.jail=false;me.x=820;me.y=300;me.sus=0;chaos=8;say('Você escapou!')}}
+const inCell=()=>state=='play'&&role=='intr'&&me.jail&&!guards.some(q=>q.carried==me);
+// pontos da moldura que a lâmina precisa percorrer
+const CUT=[];for(let i=0;i<8;i++)CUT.push([340+i*40,200],[660,200+i*30],[660-i*40,440],[340,440-i*30]);
+let chaos,falseT,art,swapped,works,color=1,painting=false;
+const PAL=['#f4ead2','#c0392b','#2e86c1','#f1c40f','#27ae60','#222222'];
+const near=p=>works.find(w=>!w.done&&Math.hypot(p.x-w.x*T-20,p.y-w.y*T-20)<30);
+function startChaos(){chaos=10;time-=10;for(const p of all)if(p.type=='npc'){p.path=[];p.wait=0}say('Prisão errada! A galeria virou um caos!')}
+function swap(w,p){w.done=true;p.loot=w;say('Tela trocada! Leve o original até a van')}
+const VAN=[22,13];let ac;
+function pum(){try{ac=ac||new AudioContext();const o=ac.createOscillator(),a=ac.createGain(),t=ac.currentTime;o.type='sawtooth';o.frequency.setValueAtTime(110,t);o.frequency.linearRampToValueAtTime(45,t+.35);a.gain.setValueAtTime(.2,t);a.gain.exponentialRampToValueAtTime(.001,t+.4);o.connect(a).connect(ac.destination);o.start(t);o.stop(t+.4)}catch(e){}}
+function shove(){if(role!='intr'||me.jail||art)return;const q=guards.find(q=>!(q.down>0)&&dist(q,me)<45);if(!q)return;
+ if(q.carried){const p=q.carried;p.jail=false;p.x=q.x;p.y=q.y;q.carried=null}q.down=3;q.target=null;q.path=[];me.sus=120;pum();say('Guarda no chão!')}
+function openArt(w){const t=Array(48).fill(0),c=1+Math.random()*5|0;for(let n=0;n<3;n++){const x=Math.random()*6|0,y=Math.random()*4|0,k=1+(c+n)%5;for(let a=0;a<2;a++)for(let b=0;b<2;b++)t[(y+b)*8+x+a]=k}art={w,t,m:Array(48).fill(0)}}
+const score=()=>{let hit=0,n=0;art.t.forEach((v,i)=>{if(v||art.m[i]){n++;if(v==art.m[i])hit++}});return n?hit/n*100|0:0};
+function paint(e){if(state!='play')return;const b=cv.getBoundingClientRect(),x=(e.clientX-b.left)*960/b.width,y=(e.clientY-b.top)*640/b.height;
+ if(e.type=='pointerdown'&&inCell()){const cx=Math.floor((x-390)/60),cy=Math.floor((y-420)/60);if(cx>=0&&cx<3&&cy>=0&&cy<3)slide(cy*3+cx);return}
+ if(!art)return;
+ if(art.cut){if(e.type=='pointerdown')painting=true;if(painting){CUT.forEach(([px,py],i)=>{if(Math.hypot(x-px,y-py)<24)art.cut.add(i)});
+   if(art.cut.size==CUT.length){swap(art.w,me);art=null;for(const q of guards)if(sees(q,me))me.sus+=60}}return}
+ if(e.type=='pointerdown'){painting=true;for(let i=0;i<6;i++)if(x>=500+i*50&&x<540+i*50&&y>=420&&y<460)color=i;
+  if(x>=380&&x<580&&y>=490&&y<535){if(score()>=cfg.sim){art.cut=new Set();painting=false}else say('A cópia precisa ter '+cfg.sim+'%')}}
+ const cx=(x-500)/40|0,cy=(y-180)/40|0;if(art&&painting&&x>=500&&y>=180&&cx<8&&cy<6)art.m[cy*8+cx]=color}
+function start(r){role=r;state='play';time=cfg.time;shuffle();keys=[];keyT=8;chaos=0;falseT=35;art=null;swapped=0;works=[[4,1],[16,1],[8,6],[14,8],[4,13],[18,13]].slice(0,cfg.works).map(([x,y])=>({x,y,done:false}));
+ intr=[0,1,2,3].map(()=>person('intr'));guards=(r=='guard'?[[12,7]]:[[4,2],[19,12],[12,7]].slice(0,cfg.guards)).map(p=>person('guard',p));
+ all=[...Array(100)].map(()=>person('npc')).concat(intr);all.sort(()=>Math.random()-.5);
+ me=r=='intr'?intr[0]:guards[0];if(r=='intr'){me.keys=0}say(r=='intr'?'Aja como um visitante!':'Encontre os 4 intrusos. Prenda 3!')}
+const blocked=(x,y)=>[[-11,-11],[11,-11],[-11,11],[11,11]].some(([a,b])=>!free((x+a)/T|0,(y+b)/T|0));
+const held=new Set();
+addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(k.startsWith('arrow')||k==' ')e.preventDefault();held.add(k);
+ if(state!='play'){if(k=='1')start('intr');if(k=='2')start('guard');if(k=='r')state='menu';if(state=='menu'){if(k=='3')cycle('time');if(k=='4')cycle('sim');if(k=='5')cycle('guards');if(k=='6')cycle('works');if(k=='enter')start(Math.random()<.5?'intr':'guard')}return}
+ if(k=='escape')art=null;if(k==' '&&!e.repeat)shove();if(k=='f'&&!e.repeat){pum();for(const q of guards)if(role=='intr'&&dist(q,me)<190)me.sus+=15}if(k=='r')state='menu';if(k=='e'&&!e.repeat)action()});
+addEventListener('keyup',e=>held.delete(e.key.toLowerCase()));
+addEventListener('blur',()=>held.clear());
+cv.addEventListener('pointerdown',paint);cv.addEventListener('pointermove',paint);addEventListener('pointerup',()=>painting=false);
+const looking=e=>{const[x,y]=cell(e);return e.still>.3&&(spots.some(s=>s[0]==x&&s[1]==y)||benches.some(s=>s[0]==x&&s[1]==y))};
+const sees=(a,b)=>{const d=dist(a,b);if(d>190)return false;for(let i=10;i<d;i+=10)if(map[(a.y+(b.y-a.y)*i/d)/T|0][(a.x+(b.x-a.x)*i/d)/T|0]==1)return false;return true};
+const atBars=e=>Math.hypot(e.x-820,e.y-300)<45;
+function freeAll(){let n=0;for(const p of intr)if(p.jail){p.jail=false;p.x=820;p.y=300;p.sus=0;p.path=[];n++}if(n)say('A cela foi aberta!');return n}
+function takeKey(p){const i=keys.findIndex(k=>Math.hypot(p.x-k[0]*T-20,p.y-k[1]*T-20)<30);if(i<0)return false;keys.splice(i,1);p.keys=(p.keys||0)+1;
+ for(const q of guards)if(role=='intr'&&sees(q,p))p.sus+=45;return true}
+function arrest(q,p){if(p==me)shuffle();if(p.loot){p.loot.done=false;p.loot=null}q.carried=p;p.jail=true;p.path=[];q.target=null;q.path=path(cell(q),[20,7]);say(p==me?'Você foi pego!':'Um intruso foi pego!')}
+function action(){if(me.jail||me.carried||art)return;
+ if(role=='intr'){if(takeKey(me))say('Chave obtida!');else if(near(me))openArt(near(me));else if(atBars(me)){if(me.keys&&intr.some(p=>p.jail)){me.keys--;freeAll()}else say(me.keys?'A cela está vazia':'Você precisa de uma chave')}}
+ else{const p=all.filter(p=>!p.jail&&dist(p,me)<42).sort((a,b)=>dist(a,me)-dist(b,me))[0];if(!p)return;
+  if(p.type=='intr')arrest(me,p);else startChaos()}}
+function wander(e,dt){if(follow(e,chaos>0?110:55,dt)){return}if(chaos>0)e.wait=0;e.wait-=dt;if(e.wait<=0){go(e,Math.random()<.3?rnd(benches):rnd(spots));e.wait=2+Math.random()*5}}
+function bot(p,dt){const jailed=intr.some(q=>q.jail);
+ if(p.run>0)p.run-=dt;else if(Math.random()<dt/(role=='guard'?14:35))p.run=1.5;
+ if(p.loot&&!p.path.length)go(p,VAN);
+ const w=!p.loot&&near(p);if(w&&!p.path.length){p.forge=(p.forge||0)+dt;if(p.forge>8){p.forge=0;swap(w,p)}return}p.forge=0;
+ if(!p.path.length&&Math.random()<dt/40){const o=works.filter(w=>!w.done);if(o.length){const t=rnd(o);go(p,[t.x,t.y])}}
+ if(!p.path.length){if(takeKey(p))p.wait=1;
+  if(p.keys&&jailed&&atBars(p)){p.keys--;freeAll()}
+  else if(p.wait<=0){if(p.keys&&jailed&&Math.random()<.7)go(p,[20,7]);else if(keys.length&&Math.random()<.5)go(p,rnd(keys))}}
+ if(p.path.length&&p.run>0)follow(p,105,dt);else wander(p,dt)}
+function guardAI(q,dt){if(q.down>0){q.down-=dt;return}if(q.carried){follow(q,75,dt);if(!q.path.length){const p=q.carried;q.carried=null;p.x=900+Math.random()*30-15;p.y=300;p.keys=0}return}
+ if(q.target){const p=q.target;q.lost=sees(q,p)?0:q.lost+dt;
+  if(p.jail||q.lost>4){p.sus=55;q.target=null;q.path=[];return}
+  if(dist(q,p)<26){arrest(q,p);return}
+  q.re-=dt;if(q.re<=0||!q.path.length){go(q,cell(p));q.re=.4}follow(q,80,dt);return}
+ const s=intr.find(p=>!p.jail&&p.sus>=100&&sees(q,p)&&!guards.some(o=>o.target==p));
+ if(s){q.target=s;q.lost=0;q.re=0;return}
+ if(!follow(q,60,dt))go(q,rnd(spots))}
+function update(dt){time-=dt;msgT-=dt;keyT-=dt;chaos-=dt;
+ if(role=='intr'&&(falseT-=dt)<=0){falseT=40+Math.random()*30;startChaos()}
+ if(me.jail)art=null;
+ if(keyT<=0){keyT=18;if(keys.length<3)keys.push(rnd(spots))}
+ const before=new Map(all.map(p=>[p,[p.x,p.y]]));
+ for(const p of all){if(p.jail)continue;if(p==me)continue;p.type=='npc'?wander(p,dt):bot(p,dt);p.wait-=p.type=='intr'?dt*.2:0}
+ if(!me.jail&&!art){let dx=(held.has('d')||held.has('arrowright'))-(held.has('a')||held.has('arrowleft')),dy=(held.has('s')||held.has('arrowdown'))-(held.has('w')||held.has('arrowup'));
+  const run=held.has('shift'),sp=(role=='guard'?(run?120:80):(run?105:55))*dt,l=Math.hypot(dx,dy)||1;me.running=run&&(dx||dy);
+  if(!blocked(me.x+dx/l*sp,me.y))me.x+=dx/l*sp;if(!blocked(me.x,me.y+dy/l*sp))me.y+=dy/l*sp}
+ for(const q of guards){if(role=='intr')guardAI(q,dt);if(q.carried){const p=q.carried;p.x=q.x;p.y=q.y-14;
+   if(role=='guard'&&inRoom(...cell(q))){q.carried=null;p.x=900+Math.random()*30-15;p.y=300;p.keys=0}}}
+ for(const p of intr)if(p.loot&&!p.jail&&Math.hypot(p.x-VAN[0]*T-20,p.y-VAN[1]*T-20)<30){p.loot=null;swapped++;pum();say('Original na van! '+swapped+'/4')}
+ for(const p of all){if(p.jail)continue;const[ox,oy]=before.get(p),v=Math.hypot(p.x-ox,p.y-oy)/dt;
+  p.still=v<5?p.still+dt:0;p.moving=v<5?0:p.moving+dt;
+  if(p.type!='intr'||role!='intr')continue;
+  let up=0;if(guards.some(q=>sees(q,p))){if(v>70&&chaos<=0)up+=50;if(p==me&&art)up+=14;if(inRoom(...cell(p)))up+=45;if(p.moving>9)up+=7;if(p.still>4&&!looking(p))up+=9}
+  p.sus=Math.max(0,Math.min(120,p.sus+(up?up:looking(p)?-10:-3)*dt))}
+ const n=intr.filter(p=>p.jail&&!guards.some(q=>q.carried==p)).length;
+ if(n>=3)end(role=='guard');else if(swapped>=4)end(role=='intr');else if(time<=0)end(role=='intr')}
+let won;function end(w){won=w;state='end'}
+const circ=(x,y,r,c)=>{g.fillStyle=c;g.beginPath();g.arc(x,y,r,0,7);g.fill()};
+const rect=(x,y,w,h,c)=>{g.fillStyle=c;g.fillRect(x,y,w,h)};
+const text=(t,x,y,s=18,c='#fff',a='center')=>{g.font=`bold ${s}px system-ui`;g.fillStyle=c;g.textAlign=a;g.fillText(t,x,y)};
+function draw(){rect(0,0,960,640,'#14121a');
+ if(state=='menu'){text('QUADRO VIVO',480,190,56,'#f2c14e');text('Aperte 1 para jogar como INTRUSO',480,290,24);text('Ande como os visitantes, sente nos bancos, observe os quadros.',480,320,16,'#aaa');
+  text('Aperte 2 para jogar como SEGURANÇA',480,380,24);text('Descubra quem está fingindo e prenda 3 antes do tempo acabar.',480,410,16,'#aaa');text('Enter: sortear o papel',480,460,20,'#f2c14e');
+  text(`3: tempo ${cfg.time/60} min   4: semelhança ${cfg.sim}%   5: seguranças ${cfg.guards}   6: quadros ${cfg.works}`,480,520,17);return}
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){const X=x*T,Y=y*T;rect(X,Y,T,T,map[y][x]==1?'#4a2f3a':inRoom(x,y)?'#3b4252':(x+y)%2?'#d9c7a3':'#d3bf98');
+  if(map[y][x]==1&&x%2==0&&x>0&&x<W-1){rect(X+5,Y+8,30,24,'#e0b040');rect(X+9,Y+12,22,16,`hsl(${x*47+y*31},55%,45%)`);circ(X+15+x%5*2,Y+19,5,`hsl(${x*91},70%,70%)`)}
+  if(map[y][x]==2)for(let i=4;i<40;i+=9)rect(X+i,Y,3,T,'#bbb')}
+ for(const[x,y]of benches)rect(x*T+2,y*T+10,36,20,'#8a5a32');
+ for(const w of works){const X=w.x*T+20,Y=w.y*T+20;g.strokeStyle=w.done?'#777':'#e0b040';g.lineWidth=4;g.strokeRect(X-13,Y-13,26,26);text(w.done?'✓':'★',X,Y+6,17,w.done?'#2a2':'#a0720a')}
+ rect(VAN[0]*T+2,VAN[1]*T+8,36,24,'#eee');circ(VAN[0]*T+10,VAN[1]*T+34,5,'#222');circ(VAN[0]*T+30,VAN[1]*T+34,5,'#222');text('VAN',VAN[0]*T+20,VAN[1]*T+25,13,'#222');
+ text('SEGURANÇA',800,222,13);text('CELA',900,222,13);
+ for(const[x,y]of keys){const X=x*T+20,Y=y*T+28;circ(X-6,Y,5,'#ffd23f');rect(X-2,Y-2,14,4,'#ffd23f');rect(X+8,Y,3,6,'#ffd23f')}
+ for(const p of[...all,...guards].sort((a,b)=>a.y-b.y)){circ(p.x,p.y+3,11,p.color);circ(p.x,p.y-8,7,'#f1c9a5');
+  if(p.type=='guard'){rect(p.x-8,p.y-17,16,6,'#10204d');if(p.target)text('!',p.x,p.y-22,22,'#e22')}
+  if(p.down>0)text('💫',p.x,p.y-20,18);if(p==me&&p.loot){rect(p.x-12,p.y-2,24,7,'#fff8dc')}
+  if(p==me){g.fillStyle='#e22';g.beginPath();g.moveTo(p.x-6,p.y-28);g.lineTo(p.x+6,p.y-28);g.lineTo(p.x,p.y-19);g.fill()}}
+ const n=intr.filter(p=>p.jail).length;rect(0,600,960,40,'#14121a');
+ text(`Tempo ${Math.max(0,time)/60|0}:${String(Math.max(0,time)%60|0).padStart(2,'0')}   Presos ${n}/3   Obras ${swapped}/4`,15,626,18,'#fff','left');
+ if(role=='intr'){text(`Chaves ${me.keys}   Suspeita`,520,626,18,'#fff','right');rect(535,612,150,16,'#444');rect(535,612,Math.min(100,me.sus)*1.5,16,me.sus>70?'#e33':'#f2c14e')}
+ if(msgT>0)text(msg,945,626,15,'#f2c14e','right');
+ if(art&&art.cut){rect(240,120,480,390,'#1d1a26f2');text('Recorte a tela: arraste o mouse pela linha',480,160);rect(340,200,320,240,'#e0b040');rect(352,212,296,216,'#f4ead2');
+  CUT.forEach(([x,y],i)=>circ(x,y,4,art.cut.has(i)?'#e33':'#222'));text(`${art.cut.size*100/CUT.length|0}%   Esc: desistir`,480,485,16,'#aaa')}
+ else if(art){rect(140,120,680,430,'#1d1a26f2');text('Original',300,160);text('Sua falsificação',660,160);
+  for(let i=0;i<48;i++){const x=i%8*40,y=(i/8|0)*40;rect(140+40+x,180+y,39,39,PAL[art.t[i]]);rect(500+x,180+y,39,39,PAL[art.m[i]])}
+  PAL.forEach((c,i)=>{rect(500+i*50,420,40,40,c);if(i==color){g.strokeStyle='#fff';g.lineWidth=3;g.strokeRect(500+i*50,420,40,40)}});
+  rect(380,490,200,45,score()>=cfg.sim?'#27ae60':'#555');text(`Recortar (${score()}%)`,480,519);text('Esc: desistir',300,445,15,'#aaa')}
+ if(inCell()){rect(330,370,300,230,'#1d1a26f2');text('Ordene de 1 a 8 para fugir',480,400,16);
+  tiles.forEach((v,i)=>{if(!v)return;const x=390+i%3*60,y=420+(i/3|0)*60;rect(x+2,y+2,56,56,'#e0b040');text(v,x+30,y+39,26,'#222')})}
+ if(state=='end'){rect(0,200,960,200,'#000c');text(won?'VOCÊ VENCEU!':'VOCÊ PERDEU',480,290,48,won?'#6d6':'#e55');text('1: intruso   2: segurança   R: menu',480,350,20)}}
+let last=0;function loop(t){const dt=Math.min(.05,(t-last)/1000||0);last=t;if(state=='play')update(dt);draw();requestAnimationFrame(loop)}
+requestAnimationFrame(loop);
+</script></body></html>
